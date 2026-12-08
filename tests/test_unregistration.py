@@ -1,65 +1,62 @@
-import unittest
-from unittest.mock import patch
-
-from fastapi.testclient import TestClient
-
-from src.app import activities, app
+import pytest
 
 
-class UnregistrationTests(unittest.TestCase):
-    def setUp(self):
-        self.activities = {
-            "Chess Club": {
-                "description": "Chess",
-                "schedule": "Fridays",
-                "max_participants": 12,
-                "participants": ["first@example.com", "second@example.com"],
-            },
-            "Art Club": {
-                "description": "Art",
-                "schedule": "Mondays",
-                "max_participants": 10,
-                "participants": ["first@example.com"],
-            },
-        }
-        self.activities_patch = patch.dict(activities, self.activities, clear=True)
-        self.activities_patch.start()
-        self.addCleanup(self.activities_patch.stop)
-        self.client = TestClient(app)
+def test_unregister_removes_only_the_selected_registration(client):
+    # Arrange
+    email = "first@example.com"
 
-    def test_unregister_removes_only_the_selected_registration(self):
-        response = self.client.delete(
-            "/activities/Chess%20Club/signup", params={"email": "first@example.com"}
-        )
-        self.assertEqual(response.status_code, 200)
-        result = self.client.get("/activities").json()
-        self.assertEqual(result["Chess Club"]["participants"], ["second@example.com"])
-        self.assertEqual(result["Art Club"]["participants"], ["first@example.com"])
+    # Act
+    response = client.delete("/activities/Chess%20Club/signup", params={"email": email})
+    activities = client.get("/activities").json()
 
-        response = self.client.post(
-            "/activities/Chess%20Club/signup", params={"email": "first@example.com"}
-        )
-        self.assertEqual(response.status_code, 200)
-
-    def test_unknown_activity_and_unregistered_participant_return_404(self):
-        for activity, email in (
-            ("Unknown", "first@example.com"),
-            ("Chess Club", "missing@example.com"),
-        ):
-            with self.subTest(activity=activity, email=email):
-                response = self.client.delete(
-                    f"/activities/{activity}/signup", params={"email": email}
-                )
-                self.assertEqual(response.status_code, 404)
-        self.assertEqual(
-            activities["Chess Club"]["participants"],
-            ["first@example.com", "second@example.com"],
-        )
-
-    def test_email_is_required(self):
-        response = self.client.delete("/activities/Chess%20Club/signup")
-        self.assertEqual(response.status_code, 422)
+    # Assert
+    assert response.status_code == 200
+    assert activities["Chess Club"]["participants"] == ["second@example.com"]
+    assert activities["Art Club"]["participants"] == [email]
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_removed_participant_can_register_again(client):
+    # Arrange
+    email = "first@example.com"
+    deletion = client.delete("/activities/Chess%20Club/signup", params={"email": email})
+
+    # Act
+    response = client.post("/activities/Chess%20Club/signup", params={"email": email})
+    activities = client.get("/activities").json()
+
+    # Assert
+    assert deletion.status_code == 200
+    assert response.status_code == 200
+    assert activities["Chess Club"]["participants"] == ["second@example.com", email]
+
+
+@pytest.mark.parametrize(
+    ("activity", "email"),
+    [("Unknown", "first@example.com"), ("Chess Club", "missing@example.com")],
+)
+def test_unregister_unknown_activity_or_participant(client, activity, email):
+    # Arrange
+    expected_participants = ["first@example.com", "second@example.com"]
+
+    # Act
+    response = client.delete(f"/activities/{activity}/signup", params={"email": email})
+    activities = client.get("/activities").json()
+
+    # Assert
+    assert response.status_code == 404
+    assert activities["Chess Club"]["participants"] == expected_participants
+
+
+def test_unregister_requires_email(client):
+    # Arrange
+    path = "/activities/Chess%20Club/signup"
+
+    # Act
+    response = client.delete(path)
+    activities = client.get("/activities").json()
+
+    # Assert
+    assert response.status_code == 422
+    assert activities["Chess Club"]["participants"] == [
+        "first@example.com", "second@example.com"
+    ]
